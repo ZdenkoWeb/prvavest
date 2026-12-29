@@ -29,6 +29,9 @@ jobs:
             sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' $MANIFEST
           # Ime aplikacije ispod ikonice na telefonu
           sed -i 's#android:label="prvavest"#android:label="Prva Vest"#' $MANIFEST
+          # Androidova dodatna provera (lint) ume da pukne na paketu za video;
+          # iskljucujemo je samo pri izradi, kod aplikacije se ne menja.
+          printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n    }\n}\n' >> android/app/build.gradle.kts
 
       # Ikonica se pravi sa privremeno dodatim alatom, PRE ostalih paketa,
       # da se alat ne bi "svađao" oko verzija sa njima.
