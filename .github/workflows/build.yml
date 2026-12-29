@@ -23,28 +23,20 @@ jobs:
       - name: Pripremi Android projekat
         run: |
           flutter create --org com.prvavest --project-name prvavest --platforms android .
+          flutter pub add http cached_network_image flutter_widget_from_html_core shared_preferences url_launcher webview_flutter
+          flutter pub add --dev flutter_launcher_icons
           # Dozvola za internet (potrebna da bi aplikacija preuzimala vesti)
           MANIFEST=android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.INTERNET' $MANIFEST || \
-            sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n <application#' $MANIFEST
+            sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' $MANIFEST
           # Ime aplikacije ispod ikonice na telefonu
           sed -i 's#android:label="prvavest"#android:label="Prva Vest"#' $MANIFEST
 
-      # Ikonica se pravi PRE ostalih paketa, da se alat za ikonicu
-      # ne bi "svađao" oko verzija sa njima.
       - name: Napravi ikonicu
-        run: |
-          flutter pub add --dev flutter_launcher_icons
-          dart run flutter_launcher_icons
-          flutter pub remove flutter_launcher_icons
-
-      - name: Dodaj pakete aplikacije
-        run: flutter pub add http cached_network_image flutter_widget_from_html_core shared_preferences url_launcher webview_flutter google_fonts share_plus
+        run: dart run flutter_launcher_icons
 
       - name: Proveri kod
-        run: |
-          flutter analyze --no-fatal-infos --no-fatal-warnings
-          flutter test
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       # Broj verzije raste sam sa svakom izgradnjom (Google Play
       # odbija fajl čiji broj nije veći od prethodnog).

@@ -22,6 +22,8 @@ jobs:
       - name: Pripremi iOS projekat
         run: |
           flutter create --org com.prvavest --project-name prvavest --platforms ios .
+          flutter pub add http cached_network_image flutter_widget_from_html_core shared_preferences url_launcher webview_flutter
+          flutter pub add --dev flutter_launcher_icons
           # Ime aplikacije ispod ikonice na iPhone-u
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Prva Vest" ios/Runner/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleName Prva Vest" ios/Runner/Info.plist
@@ -35,12 +37,7 @@ jobs:
             image_path: "assets/icon/icon.png"
             remove_alpha_ios: true
           KRAJ
-          flutter pub add --dev flutter_launcher_icons
           dart run flutter_launcher_icons -f ikonica_ios.yaml
-          flutter pub remove flutter_launcher_icons
-
-      - name: Dodaj pakete aplikacije
-        run: flutter pub add http cached_network_image flutter_widget_from_html_core shared_preferences url_launcher webview_flutter google_fonts share_plus
 
       - name: Proveri kod
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
