@@ -3,20 +3,28 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'config.dart';
 import 'models.dart';
+import 'nav.dart';
+import 'theme.dart';
 import 'widgets.dart';
+
+/// Kako lista izgleda:
+/// home     – prva vest velika, ostale sa slikom levo
+/// numbered – vesti sa brojevima 1, 2, 3... (Najnovije)
+/// plain    – sve sa slikom levo (pretraga)
+enum PostListStyle { home, numbered, plain }
 
 /// Lista vesti koja se sama dopunjava kad skroluješ do dna,
 /// a osvežava se povlačenjem nadole.
 class PostListView extends StatefulWidget {
   final int? categoryId;
   final String? search;
-  final bool featuredFirst;
+  final PostListStyle style;
 
   const PostListView({
     super.key,
     this.categoryId,
     this.search,
-    this.featuredFirst = true,
+    this.style = PostListStyle.home,
   });
 
   @override
@@ -43,11 +51,13 @@ class _PostListViewState extends State<PostListView>
         _loadMore();
       }
     });
+    appRefresh.addListener(_checkNew);
     _loadMore();
   }
 
   @override
   void dispose() {
+    appRefresh.removeListener(_checkNew);
     _scroll.dispose();
     super.dispose();
   }
@@ -81,6 +91,23 @@ class _PostListViewState extends State<PostListView>
     }
   }
 
+  /// Tiho dodaje nove vesti na vrh liste (bez brisanja i skakanja).
+  Future<void> _checkNew() async {
+    if (_loading || _posts.isEmpty) return;
+    try {
+      final first = await WordPressApi.instance.fetchPosts(
+        categoryId: widget.categoryId,
+        search: widget.search,
+      );
+      if (!mounted) return;
+      final ids = _posts.map((p) => p.id).toSet();
+      final fresh = first.where((p) => !ids.contains(p.id)).toList();
+      if (fresh.isNotEmpty) setState(() => _posts.insertAll(0, fresh));
+    } catch (_) {
+      // Bez interneta lista ostaje kakva je.
+    }
+  }
+
   Future<void> _refresh() async {
     setState(() {
       _posts.clear();
@@ -101,23 +128,24 @@ class _PostListViewState extends State<PostListView>
       if (_loading) {
         return const Center(child: CircularProgressIndicator());
       }
-      return const Center(
+      return Center(
         child: Padding(
-          padding: EdgeInsets.all(32),
-          child: Text('Nema vesti.', style: TextStyle(color: Colors.black54)),
+          padding: const EdgeInsets.all(32),
+          child: Text('Nema vesti.', style: TextStyle(color: context.muted)),
         ),
       );
     }
 
     final showFooter = _loading || _error != null;
     return RefreshIndicator(
+      color: AppConfig.brandColor,
       onRefresh: _refresh,
       child: ListView.separated(
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
         itemCount: _posts.length + (showFooter ? 1 : 0),
-        separatorBuilder: (_, __) => const Divider(),
+        separatorBuilder: (_, _) => const _Line(),
         itemBuilder: (context, i) {
           if (i == _posts.length) {
             return Padding(
@@ -133,12 +161,27 @@ class _PostListViewState extends State<PostListView>
             );
           }
           final post = _posts[i];
-          if (i == 0 && widget.featuredFirst) {
-            return Padding(padding: const EdgeInsets.only(bottom: 12), child: LeadPostCard(post: post));
+          if (i == 0 && widget.style == PostListStyle.home) {
+            return Padding(
+              padding: const EdgeInsets.only(top: 18, bottom: 6),
+              child: HeroPost(post: post),
+            );
           }
-          return PostTile(post: post);
+          return RowPost(
+            post: post,
+            number: widget.style == PostListStyle.numbered ? i + 1 : null,
+          );
         },
       ),
     );
   }
+}
+
+/// Tanka linija između vesti (prati svetlu/tamnu temu).
+class _Line extends StatelessWidget {
+  const _Line();
+
+  @override
+  Widget build(BuildContext context) =>
+      Divider(height: 1, thickness: 1, color: context.line);
 }
