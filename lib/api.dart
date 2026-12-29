@@ -15,12 +15,14 @@ class WordPressApi {
 
   static const _headers = {
     'Accept': 'application/json',
-    'User-Agent': 'PrvaVestApp/1.1 (Android)',
+    'User-Agent': 'PrvaVestApp/2.0 (Android)',
   };
 
+  List<Category>? _allCategories;
+
   Future<dynamic> _get(String path, Map<String, String> query) async {
-    final uri =
-        Uri.parse('${AppConfig.apiBase}/$path').replace(queryParameters: query);
+    final uri = Uri.parse('${AppConfig.apiBase}/$path')
+        .replace(queryParameters: query);
     final res = await _client
         .get(uri, headers: _headers)
         .timeout(const Duration(seconds: 20));
@@ -36,102 +38,42 @@ class WordPressApi {
     return jsonDecode(utf8.decode(res.bodyBytes));
   }
 
-  Future<List<Category>>? _categories;
-
-  /// Kategorije se učitavaju jednom i pamte (koriste ih traka,
-  /// meni i ekran Kategorije). refresh: true ih učitava ponovo.
-  Future<List<Category>> categories({bool refresh = false}) {
-    if (refresh) _categories = null;
-    return _categories ??= fetchCategories().catchError((Object e) {
-      _categories = null; // bez interneta: sledeći put pokušaj ponovo
-      throw e;
-    });
-  }
-
-  Future<List<Post>>? _latest;
-  DateTime _latestAt = DateTime(2000);
-
-  /// Najnovije vesti za traku NAJNOVIJE. Pamte se 5 minuta, da se
-  /// traka ne učitava iznova na svakom ekranu.
-  Future<List<Post>> latest({bool refresh = false}) {
-    final stale = DateTime.now().difference(_latestAt).inMinutes >= 5;
-    if (_latest == null || stale || refresh) {
-      _latestAt = DateTime.now();
-      _latest = fetchPosts().catchError((Object e) {
-        _latest = null; // sledeći put pokušaj ponovo
-        throw e;
-      });
-    }
-    return _latest!;
-  }
-
-  /// HTML naslovne strane sajta (iz njega aplikacija čita raspored
-  /// blokova: glavna vest, Popularno, rubrike...).
-  Future<String> fetchHomeHtml() async {
-    final res = await _client.get(
-      Uri.parse('${AppConfig.siteUrl}/'),
-      headers: const {
-        'Accept': 'text/html',
-        // Tražimo mobilnu verziju sajta.
-        'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
-            '(KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36 PrvaVestApp',
-      },
-    ).timeout(const Duration(seconds: 20));
-    if (res.statusCode != 200) {
-      throw ApiException('Sajt je vratio grešku ${res.statusCode}.');
-    }
-    return utf8.decode(res.bodyBytes, allowMalformed: true);
-  }
-
-  final Map<String, Future<Post?>> _byUrl = {};
-
-  /// Vest po adresi sa sajta (npr. https://prvavest.com/naslov-vesti/).
-  Future<Post?> postByUrl(String url) {
-    return _byUrl[url] ??= _postByUrl(url).catchError((Object e) {
-      _byUrl.remove(url);
-      throw e;
-    });
-  }
-
-  Future<Post?> _postByUrl(String url) async {
-    final segments = Uri.parse(url).pathSegments.where((s) => s.isNotEmpty);
-    if (segments.isEmpty) return null;
-    final data = await _get('posts', {
-      'slug': Uri.decodeComponent(segments.last),
-      '_embed': 'author,wp:featuredmedia,wp:term',
-    }) as List;
-    if (data.isEmpty) return null;
-    return Post.fromWordPress(data.first as Map<String, dynamic>);
-  }
-
-  /// Kategorije sa sajta, poređane kao u AppConfig.categorySlugs.
-  Future<List<Category>> fetchCategories() async {
+  /// Sve kategorije sa sajta koje imaju bar jednu vest.
+  Future<List<Category>> _loadAllCategories() async {
+    if (_allCategories != null) return _allCategories!;
     final data = await _get('categories', {
       'per_page': '100',
       '_fields': 'id,name,slug,count',
     }) as List;
+    _allCategories = [
+      for (final c in data)
+        if (((c as Map<String, dynamic>)['count'] as int? ?? 0) > 0)
+          Category.fromJson(c),
+    ];
+    return _allCategories!;
+  }
 
-    final bySlug = <String, Category>{};
-    for (final c in data) {
-      final map = c as Map<String, dynamic>;
-      if ((map['count'] as int? ?? 0) > 0) {
-        final cat = Category.fromJson(map);
-        bySlug[cat.slug] = cat;
-      }
-    }
+  /// Kategorije poređane po listi slug-ova (npr. AppConfig.categorySlugs).
+  Future<List<Category>> categoriesBySlugs(List<String> slugs) async {
+    final all = await _loadAllCategories();
+    final bySlug = {for (final c in all) c.slug: c};
     return [
-      for (final slug in AppConfig.categorySlugs)
-        if (bySlug.containsKey(slug)) bySlug[slug]!,
+      for (final s in slugs)
+        if (bySlug.containsKey(s)) bySlug[s]!,
     ];
   }
 
+  Future<List<Category>> fetchCategories() =>
+      categoriesBySlugs(AppConfig.categorySlugs);
+
   /// Vesti. Bez parametara vraća najnovije; može se filtrirati
-  /// po kategoriji ili pretraživati po reči.
+  /// po kategoriji, pretraživati po reči ili izostaviti neke vesti.
   Future<List<Post>> fetchPosts({
     int page = 1,
+    int? perPage,
     int? categoryId,
     String? search,
-    int? perPage,
+    List<int> exclude = const [],
   }) async {
     final query = <String, String>{
       'per_page': '${perPage ?? AppConfig.pageSize}',
@@ -142,11 +84,35 @@ class WordPressApi {
     if (search != null && search.trim().isNotEmpty) {
       query['search'] = search.trim();
     }
+    if (exclude.isNotEmpty) query['exclude'] = exclude.join(',');
 
     final data = await _get('posts', query) as List;
     return data
         .map((p) => Post.fromWordPress(p as Map<String, dynamic>))
         .toList();
+  }
+
+  /// YouTube Shorts kanala Prva Vest (isti spisak kao na sajtu).
+  Future<List<ShortVideo>> fetchShorts() async {
+    final res = await _client
+        .get(Uri.parse(AppConfig.shortsFeed))
+        .timeout(const Duration(seconds: 20));
+    if (res.statusCode != 200) return [];
+    final xml = utf8.decode(res.bodyBytes);
+    final out = <ShortVideo>[];
+    for (final m in RegExp(r'<entry>([\s\S]*?)</entry>').allMatches(xml)) {
+      final e = m.group(1)!;
+      final id = RegExp(r'<yt:videoId>([^<]+)</yt:videoId>').firstMatch(e);
+      final title = RegExp(r'<title>([\s\S]*?)</title>').firstMatch(e);
+      if (id == null) continue;
+      final vid = id.group(1)!.trim();
+      out.add(ShortVideo(
+        title: decodeHtml(title?.group(1) ?? ''),
+        url: 'https://www.youtube.com/shorts/$vid',
+        thumbnail: 'https://i.ytimg.com/vi/$vid/hqdefault.jpg',
+      ));
+    }
+    return out;
   }
 }
 

@@ -22,11 +22,10 @@ class Post {
   final String content; // HTML tekst članka
   final String link; // adresa vesti na sajtu
   final DateTime date;
-  final DateTime? modified;
   final String author;
+  final String? authorAvatar;
   final String category;
   final int? categoryId;
-  final List<String> tags;
   final String? imageUrl;
 
   const Post({
@@ -38,9 +37,8 @@ class Post {
     required this.date,
     required this.author,
     required this.category,
+    this.authorAvatar,
     this.categoryId,
-    this.modified,
-    this.tags = const [],
     this.imageUrl,
   });
 
@@ -48,50 +46,54 @@ class Post {
   factory Post.fromWordPress(Map<String, dynamic> json) {
     final embedded = json['_embedded'] as Map<String, dynamic>? ?? {};
 
-    // Autor
+    // Autor i njegova slika
     var author = '';
+    String? avatar;
     final authors = embedded['author'];
     if (authors is List && authors.isNotEmpty && authors.first is Map) {
-      author = decodeHtml((authors.first as Map)['name']?.toString() ?? '');
+      final a = authors.first as Map;
+      author = decodeHtml(a['name']?.toString() ?? '');
+      final urls = a['avatar_urls'];
+      if (urls is Map) {
+        avatar = (urls['96'] ?? urls['48'] ?? urls['24'])?.toString();
+      }
     }
 
-    // Glavna slika (biramo srednju veličinu da se brže učitava)
+    // Glavna slika (srednja veličina da se brže učitava)
     String? image;
     final media = embedded['wp:featuredmedia'];
     if (media is List && media.isNotEmpty && media.first is Map) {
       final m = media.first as Map;
-      final sizes = (m['media_details'] is Map)
-          ? (m['media_details'] as Map)['sizes'] as Map?
-          : null;
-      for (final size in ['medium_large', 'large', 'full']) {
-        final s = sizes?[size];
-        if (s is Map && s['source_url'] != null) {
-          image = s['source_url'].toString();
-          break;
+      final details = m['media_details'];
+      final sizes = details is Map ? details['sizes'] : null;
+      if (sizes is Map) {
+        for (final size in ['medium_large', 'large', 'full']) {
+          final s = sizes[size];
+          if (s is Map && s['source_url'] != null) {
+            image = s['source_url'].toString();
+            break;
+          }
         }
       }
       image ??= m['source_url']?.toString();
     }
 
-    // Kategorija (prva) i oznake (tagovi)
+    // Prva kategorija
     var category = '';
     int? categoryId;
-    final tags = <String>[];
     final terms = embedded['wp:term'];
-    if (terms is List) {
-      for (final group in terms) {
-        if (group is! List) continue;
-        for (final t in group) {
-          if (t is! Map) continue;
-          final name = decodeHtml(t['name']?.toString() ?? '');
-          if (name.isEmpty) continue;
-          if (t['taxonomy'] == 'category' && category.isEmpty) {
-            category = name;
-            categoryId = t['id'] is int ? t['id'] as int : null;
-          } else if (t['taxonomy'] == 'post_tag') {
-            tags.add(name);
-          }
-        }
+    if (terms is List && terms.isNotEmpty && terms.first is List) {
+      final cats = terms.first as List;
+      if (cats.isNotEmpty && cats.first is Map) {
+        final c = cats.first as Map;
+        category = decodeHtml(c['name']?.toString() ?? '');
+        categoryId = c['id'] is int ? c['id'] as int : null;
+      }
+    }
+    if (categoryId == null) {
+      final ids = json['categories'];
+      if (ids is List && ids.isNotEmpty && ids.first is int) {
+        categoryId = ids.first as int;
       }
     }
 
@@ -102,11 +104,10 @@ class Post {
       content: _rendered(json['content']),
       link: json['link']?.toString() ?? '',
       date: DateTime.tryParse(json['date']?.toString() ?? '') ?? DateTime.now(),
-      modified: DateTime.tryParse(json['modified']?.toString() ?? ''),
       author: author,
+      authorAvatar: avatar,
       category: category,
       categoryId: categoryId,
-      tags: tags,
       imageUrl: image,
     );
   }
@@ -119,11 +120,10 @@ class Post {
         'content': content,
         'link': link,
         'date': date.toIso8601String(),
-        'modified': modified?.toIso8601String(),
         'author': author,
+        'authorAvatar': authorAvatar,
         'category': category,
         'categoryId': categoryId,
-        'tags': tags,
         'imageUrl': imageUrl,
       };
 
@@ -134,18 +134,31 @@ class Post {
         content: m['content']?.toString() ?? '',
         link: m['link']?.toString() ?? '',
         date: DateTime.tryParse(m['date']?.toString() ?? '') ?? DateTime.now(),
-        modified: DateTime.tryParse(m['modified']?.toString() ?? ''),
         author: m['author']?.toString() ?? '',
+        authorAvatar: m['authorAvatar']?.toString(),
         category: m['category']?.toString() ?? '',
         categoryId: m['categoryId'] is int ? m['categoryId'] as int : null,
-        tags: (m['tags'] is List)
-            ? (m['tags'] as List).map((e) => e.toString()).toList()
-            : const [],
         imageUrl: m['imageUrl']?.toString(),
       );
 
-  /// Datum na srpskom, npr. "21. oktobar 2026."
+  /// Datum na srpskom, npr. "pre 3 h" ili "21. oktobar 2026."
   String get dateLabel => formatDate(date);
+
+  /// Procena vremena čitanja (oko 200 reči u minuti).
+  int get readingMinutes {
+    final words = stripTags(content).split(' ').where((w) => w.isNotEmpty);
+    final m = (words.length / 200).ceil();
+    return m < 1 ? 1 : m;
+  }
+}
+
+/// Jedan YouTube Short (sa kanala Prva Vest).
+class ShortVideo {
+  final String title;
+  final String url;
+  final String thumbnail;
+  const ShortVideo(
+      {required this.title, required this.url, required this.thumbnail});
 }
 
 String _rendered(dynamic field) {
@@ -168,7 +181,6 @@ String decodeHtml(String text) {
     return code == null ? m[0]! : String.fromCharCode(code);
   });
   const named = {
-    '&amp;': '&',
     '&quot;': '"',
     '&apos;': "'",
     '&lt;': '<',
@@ -184,6 +196,7 @@ String decodeHtml(String text) {
     '&rdquo;': '”',
     '&lsquo;': '‘',
     '&rsquo;': '’',
+    '&amp;': '&',
   };
   named.forEach((k, v) => out = out.replaceAll(k, v));
   return out.trim();
@@ -194,33 +207,15 @@ const _months = [
   'jul', 'avgust', 'septembar', 'oktobar', 'novembar', 'decembar',
 ];
 
-/// "pre 5 min", "pre 3 h", a starije vesti sa datumom.
 String formatDate(DateTime d) {
   final diff = DateTime.now().difference(d);
-  if (diff.inMinutes < 60 && !diff.isNegative) {
-    final m = diff.inMinutes < 1 ? 1 : diff.inMinutes;
-    return 'pre $m min';
-  }
-  if (diff.inHours < 24 && !diff.isNegative) {
-    return 'pre ${diff.inHours} h';
+  if (!diff.isNegative) {
+    if (diff.inMinutes < 60) {
+      return 'pre ${diff.inMinutes < 1 ? 1 : diff.inMinutes} min';
+    }
+    if (diff.inHours < 24) return 'pre ${diff.inHours} h';
+    if (diff.inDays == 1) return 'pre 1 dan';
+    if (diff.inDays < 7) return 'pre ${diff.inDays} dana';
   }
   return '${d.day}. ${_months[d.month - 1]} ${d.year}.';
-}
-
-/// Uvek relativno, kao u traci NAJNOVIJE: "pre 2 dana".
-String relativeLabel(DateTime d) {
-  final diff = DateTime.now().difference(d);
-  if (diff.isNegative || diff.inMinutes < 1) return 'upravo';
-  if (diff.inMinutes < 60) return 'pre ${diff.inMinutes} min';
-  if (diff.inHours < 24) return 'pre ${diff.inHours} h';
-  final days = diff.inDays;
-  final word = (days % 10 == 1 && days % 100 != 11) ? 'dan' : 'dana';
-  return 'pre $days $word';
-}
-
-/// "21. oktobar 2026, 14:27"
-String formatDateTime(DateTime d) {
-  final hh = d.hour.toString().padLeft(2, '0');
-  final mm = d.minute.toString().padLeft(2, '0');
-  return '${d.day}. ${_months[d.month - 1]} ${d.year}, $hh:$mm';
 }
