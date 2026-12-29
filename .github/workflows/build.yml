@@ -23,7 +23,7 @@ jobs:
       - name: Pripremi Android projekat
         run: |
           flutter create --org com.prvavest --project-name prvavest --platforms android .
-          flutter pub add http cached_network_image flutter_widget_from_html_core shared_preferences url_launcher webview_flutter
+          flutter pub add http cached_network_image flutter_widget_from_html_core shared_preferences url_launcher google_fonts share_plus
           flutter pub add --dev flutter_launcher_icons
           # Dozvola za internet (potrebna da bi aplikacija preuzimala vesti)
           MANIFEST=android/app/src/main/AndroidManifest.xml
@@ -36,18 +36,17 @@ jobs:
         run: dart run flutter_launcher_icons
 
       - name: Proveri kod
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
-
-      # Broj verzije raste sam sa svakom izgradnjom (Google Play
-      # odbija fajl čiji broj nije veći od prethodnog).
-      - name: Napravi APK i AAB (za Google Play)
         run: |
-          flutter build apk --release \
-            --build-number=${{ github.run_number }} --build-name=1.0.${{ github.run_number }}
-          flutter build appbundle --release \
-            --build-number=${{ github.run_number }} --build-name=1.0.${{ github.run_number }}
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter test
 
-      - name: Potpiši APK i AAB stalnim ključem
+      # Svaka izgradnja dobija novi broj verzije (Google Play to zahteva).
+      - name: Napravi APK i AAB
+        run: |
+          flutter build apk --release --build-number=${{ github.run_number }}
+          flutter build appbundle --release --build-number=${{ github.run_number }}
+
+      - name: Potpiši APK stalnim ključem
         env:
           KLJUC: ${{ secrets.KLJUC }}
           LOZINKA: ${{ secrets.LOZINKA }}
@@ -63,12 +62,12 @@ jobs:
             --ks kljuc.jks --ks-key-alias prvavest \
             --ks-pass env:LOZINKA --key-pass env:LOZINKA "$APK"
           "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs "$APK"
-          # AAB za Google Play: skidamo probni potpis i potpisujemo našim ključem
+          # AAB za Google Play: skidamo probni potpis i stavljamo tvoj
           AAB=build/app/outputs/bundle/release/app-release.aab
-          zip -q -d "$AAB" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' 'META-INF/MANIFEST.MF' || true
-          jarsigner -keystore kljuc.jks -storepass:env LOZINKA -keypass:env LOZINKA \
+          zip -q -d "$AAB" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.EC' 'META-INF/MANIFEST.MF' || true
+          jarsigner -keystore kljuc.jks -storepass "$LOZINKA" -keypass "$LOZINKA" \
             -sigalg SHA256withRSA -digestalg SHA-256 "$AAB" prvavest
-          jarsigner -verify "$AAB" | tail -1
+          jarsigner -verify "$AAB"
           rm -f kljuc.jks
 
       - uses: actions/upload-artifact@v4
@@ -78,5 +77,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: prva-vest-aab-za-google-play
+          name: prva-vest-google-play-aab
           path: build/app/outputs/bundle/release/app-release.aab
