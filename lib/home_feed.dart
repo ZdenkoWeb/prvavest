@@ -6,6 +6,7 @@ import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html;
 
 import 'api.dart';
+import 'esim.dart';
 
 /// Kako se blok vesti crta.
 enum BlockKind {
@@ -26,6 +27,9 @@ enum BlockKind {
 
   /// Vrteška sa slikama preko celog bloka (Izbor urednika).
   carousel,
+
+  /// TuristPoint eSIM blok (isti kao na sajtu).
+  esim,
 }
 
 class HomeItem {
@@ -87,6 +91,9 @@ class HomeFeed {
   static List<HomeSection>? _cache;
   static DateTime _cacheAt = DateTime(2000);
 
+  /// Podaci za eSIM blok (linkovi i kod za popust sa sajta).
+  static EsimInfo esim = const EsimInfo();
+
   /// Naslovna sa sajta. Pamti se 3 minuta; refresh: true učitava ponovo.
   static Future<List<HomeSection>> load({bool refresh = false}) async {
     final fresh = DateTime.now().difference(_cacheAt).inMinutes < 3;
@@ -102,10 +109,13 @@ class HomeFeed {
 
   static List<HomeSection> parse(String page) {
     final doc = html.parse(page);
+    esim = EsimInfo.fromDocument(doc);
     final widgets = doc
         .querySelectorAll('.elementor-widget')
         .where(_isTopLevel)
-        .where((w) => (w.attributes['data-widget_type'] ?? '').startsWith('foxiz-'))
+        .where((w) =>
+            (w.attributes['data-widget_type'] ?? '').startsWith('foxiz-') ||
+            _isEsim(w))
         .toList();
 
     final sections = <HomeSection>[];
@@ -115,6 +125,16 @@ class HomeFeed {
       final type = (w.attributes['data-widget_type'] ?? '')
           .replaceAll('.default', '')
           .replaceFirst('foxiz-', '');
+
+      // eSIM blok (TuristPoint) kao zaseban blok, kao na sajtu.
+      if (_isEsim(w)) {
+        sections.add(HomeSection(
+          title: '',
+          blocks: [const HomeBlock(BlockKind.esim, [])],
+        ));
+        current = null;
+        continue;
+      }
 
       if (type == 'heading') {
         final title = _text(w.querySelector('.heading-title'));
@@ -149,7 +169,23 @@ class HomeFeed {
         sections[sections.length - 1] = dark;
         current = dark;
       }
-      current.blocks.add(block);
+      final cut = _esimPosition(w);
+      if (cut == null) {
+        current.blocks.add(block);
+      } else {
+        // eSIM blok usred vesti (na sajtu posle 3. vesti).
+        final before = block.items.take(cut).toList();
+        final after = block.items.skip(cut).toList();
+        if (before.isNotEmpty) {
+          current.blocks
+              .add(HomeBlock(block.kind, before, columns: block.columns));
+        }
+        current.blocks.add(const HomeBlock(BlockKind.esim, []));
+        if (after.isNotEmpty) {
+          current.blocks
+              .add(HomeBlock(block.kind, after, columns: block.columns));
+        }
+      }
     }
 
     // Naslovi bez vesti (npr. Shorts, video) se ne prikazuju.
@@ -254,6 +290,22 @@ class HomeFeed {
       }
     }
     return src;
+  }
+
+  /// Samostalni eSIM blok na sajtu (nije deo bloka vesti).
+  static bool _isEsim(dom.Element w) =>
+      !(w.attributes['data-widget_type'] ?? '').startsWith('foxiz-') &&
+      w.querySelector('.tpb') != null;
+
+  /// Posle koliko vesti u bloku stoji eSIM blok (null ako ga nema).
+  static int? _esimPosition(dom.Element w) {
+    if (w.querySelector('.tpb') == null) return null;
+    var n = 0;
+    for (final e in w.querySelectorAll('*')) {
+      if (e.classes.contains('tpb')) return n;
+      if (e.classes.contains('p-wrap')) n++;
+    }
+    return null;
   }
 
   static bool _isTopLevel(dom.Element w) {
