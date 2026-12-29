@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../config.dart';
+import '../esim.dart';
 import '../home_feed.dart';
 import '../models.dart';
 import '../nav.dart';
@@ -351,6 +352,9 @@ class _Block extends StatelessWidget {
             ],
           ],
         );
+
+      case BlockKind.esim:
+        return const EsimBanner();
 
       case BlockKind.carousel:
         return _Carousel(items: items);
