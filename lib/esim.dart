@@ -97,6 +97,28 @@ String _norm(String s) {
   return out;
 }
 
+/// Zastavica iz dvoslovne oznake zemlje (npr. GR → 🇬🇷).
+String flagOf(String code) => String.fromCharCodes(
+    code.toUpperCase().codeUnits.map((c) => 0x1F1E6 + c - 65));
+
+/// Zemlje koje odgovaraju onome što je čitalac počeo da kuca
+/// (prvo one koje počinju tim slovima), najviše [max].
+List<MapEntry<String, String>> suggestCountries(String query, {int max = 6}) {
+  final q = _norm(query);
+  if (q.isEmpty) return const [];
+  final starts = <MapEntry<String, String>>[];
+  final contains = <MapEntry<String, String>>[];
+  for (final e in esimCountries.entries) {
+    final n = _norm(e.key);
+    if (n.startsWith(q)) {
+      starts.add(e);
+    } else if (n.contains(q)) {
+      contains.add(e);
+    }
+  }
+  return [...starts, ...contains].take(max).toList();
+}
+
 /// Pronalazi oznaku zemlje iz onoga što je čitalac ukucao.
 String? findCountryCode(String query) {
   final q = _norm(query);
@@ -211,6 +233,7 @@ class _EsimBannerState extends State<EsimBanner> {
               child: TextField(
                 controller: _controller,
                 textInputAction: TextInputAction.search,
+                onChanged: (_) => setState(() {}),
                 onSubmitted: (_) => _search(),
                 style: const TextStyle(
                     color: Color(0xFF15171A),
@@ -247,24 +270,77 @@ class _EsimBannerState extends State<EsimBanner> {
                   style: TextStyle(fontWeight: FontWeight.w700)),
             ),
           ]),
+          // Predlozi zemalja dok čitalac kuca.
+          if (suggestCountries(_controller.text).isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  for (final e in suggestCountries(_controller.text))
+                    InkWell(
+                      onTap: () {
+                        FocusScope.of(context).unfocus();
+                        _controller.clear();
+                        setState(() {});
+                        _open(_info.linkFor(e.value));
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                        child: Row(children: [
+                          Text(flagOf(e.value),
+                              style: const TextStyle(fontSize: 18)),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(e.key,
+                                style: const TextStyle(
+                                    color: Color(0xFF15171A),
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600)),
+                          ),
+                          const Icon(Icons.chevron_right,
+                              color: Colors.black38, size: 20),
+                        ]),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
               for (final c in esimChips)
-                ActionChip(
-                  onPressed: () => _open(_info.linkFor(c.$3)),
-                  label: Text('${c.$1} ${c.$2}'),
-                  labelStyle: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600),
-                  backgroundColor: const Color(0x22FFFFFF),
-                  side: const BorderSide(color: Color(0x33FFFFFF)),
+                // Sopstveni dugmić (ne ActionChip), da tema aplikacije
+                // ne bi prebojila pozadinu u belo.
+                Material(
+                  color: const Color(0x26FFFFFF),
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8)),
-                  visualDensity: VisualDensity.compact,
+                    borderRadius: BorderRadius.circular(8),
+                    side: const BorderSide(color: Color(0x40FFFFFF)),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => _open(_info.linkFor(c.$3)),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 9),
+                      child: Text(
+                        '${c.$1} ${c.$2}',
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
                 ),
             ],
           ),
